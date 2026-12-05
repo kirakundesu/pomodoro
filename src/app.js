@@ -1,16 +1,16 @@
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, durationMs, remaining,
   start, pause, reset, switchMode, advance, tick, formatTime, dayKey, nextBreak,
-} from './timer.js?v=202612051704';
-import { examMessage } from './exam.js?v=202612051704';
+} from './timer.js?v=202612051713';
+import { examMessage } from './exam.js?v=202612051713';
 import {
   makeRecord, migrateHistory, mergeRecords, isValidRecord, byDay, totals, lastNDays,
   formatDuration, monthGrid, level, makeManualRecord, makePastRecord, isManual, isPast,
   shortDuration, parseManualMinutes,
-} from './records.js?v=202612051704';
+} from './records.js?v=202612051713';
 import {
   generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote, deleteRemote,
-} from './sync.js?v=202612051704';
+} from './sync.js?v=202612051713';
 
 const KEYS = {
   settings: 'pomodoro.settings',
@@ -108,7 +108,8 @@ const el = {
   weekTime: $('weekTime'), weekCount: $('weekCount'),
   totalTime: $('totalTime'), totalCount: $('totalCount'),
   prevMonth: $('prevMonth'), nextMonth: $('nextMonth'), monthTitle: $('monthTitle'),
-  calGrid: $('calGrid'), dayDetail: $('dayDetail'), monthTotal: $('monthTotal'), syncStatus: $('syncStatus'),
+  calGrid: $('calGrid'), calSum: $('calSum'), syncStatus: $('syncStatus'),
+  recordMenuBtn: $('recordMenuBtn'), recordMenu: $('recordMenu'), openSync: $('openSync'),
   dialog: $('settings'), form: $('settingsForm'), openSettings: $('openSettings'),
   cancelSettings: $('cancelSettings'), testSound: $('testSound'), clearHistory: $('clearHistory'),
   notifyNote: $('notifyNote'),
@@ -243,6 +244,8 @@ function renderSyncStatus(busyText) {
   if (syncConf.enabled && unsent > 0 && !busyText) text += `・未送信 ${unsent} 件`;
   el.syncStatus.textContent = text;
   el.syncStatus.classList.toggle('err', err);
+  // メニューを開かなくても、同期のトラブルや未送信は歯車の赤い点で分かるようにする
+  el.recordMenuBtn.classList.toggle('alert', err || (syncConf.enabled && unsent > 0 && !busyText));
   el.syncNote.textContent = text;
 }
 
@@ -449,7 +452,7 @@ let statsDay = '';
 const today0 = new Date();
 let viewYear = today0.getFullYear();
 let viewMonth = today0.getMonth();
-let selectedDay = dayKey(today0);
+let selectedDay = null; // 選んでいないときは月の合計を出す
 
 function renderStats() {
   const today = new Date();
@@ -464,16 +467,14 @@ function renderStats() {
   el.weekCount.textContent = pomo(w.count);
   const all = totals(records);
   el.totalTime.textContent = formatDuration(all.minutes);
-  el.totalCount.textContent = `${pomo(all.count)}\n${all.days}日勉強`;
+  el.totalCount.textContent = pomo(all.count);
 
   const pastMin = records.filter(isPast).reduce((s, r) => s + r.minutes, 0);
   el.pastLine.hidden = pastMin === 0;
-  if (pastMin > 0) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = '見る・消す';
-    el.pastLine.replaceChildren(`累計に「これまでの分」${formatDuration(pastMin)}を含みます　`, b);
-  }
+  const pv = document.createElement('span');
+  pv.className = 'menu-val';
+  pv.textContent = formatDuration(pastMin);
+  el.pastLine.replaceChildren('これまでの分', pv);
 
   renderCalendar(daily, today);
   renderSyncStatus();
@@ -518,18 +519,24 @@ function renderCalendar(daily, today) {
   });
   el.calGrid.replaceChildren(...cells);
 
-  el.monthTotal.textContent = `${viewMonth + 1}月の合計：${formatDuration(mMinutes)}（${pomo(mCount)}・${mDays}日）`;
-
+  // 見出しの横に、選んだ日（なければ月の合計）を 1 行で出す
+  const sum = (label, minutes, count) => {
+    const s = document.createElement('strong');
+    s.textContent = formatDuration(minutes);
+    el.calSum.replaceChildren(`${label} `, s, count > 0 ? `・${count}ポモ` : '');
+  };
+  if (selectedDay) {
+    const sel = daily[selectedDay] ?? { count: 0, minutes: 0 };
+    // 「2日」だと日数に読めるので「12/2」と書く
+    sum(`${Number(selectedDay.slice(5, 7))}/${Number(selectedDay.slice(8))}`, sel.minutes, sel.count);
+  } else {
+    sum('合計', mMinutes, mCount);
+  }
+  el.calSum.title = `${viewMonth + 1}月：${mDays}日勉強`;
   if (!selectedDay) {
-    el.dayDetail.textContent = '日付を押すと、その日の勉強時間が出ます';
     el.dayManual.replaceChildren();
     return;
   }
-  const [y, m, dd] = selectedDay.split('-').map(Number);
-  const sel = daily[selectedDay];
-  el.dayDetail.textContent = sel && (sel.count > 0 || sel.minutes > 0)
-    ? `${fmtDay(new Date(y, m - 1, dd))}　${formatDuration(sel.minutes)}・${pomo(sel.count)}`
-    : `${fmtDay(new Date(y, m - 1, dd))}　記録なし`;
   el.dayManual.replaceChildren(...records
     .filter((r) => isManual(r) && !isPast(r) && r.day === selectedDay)
     .map((r) => manualItem(r, '手入力')));
@@ -604,10 +611,26 @@ function openAdd(kind = 'day') {
   el.addDialog.showModal();
   f.hours.focus();
 }
-el.addStudy.addEventListener('click', () => openAdd('day'));
-el.pastLine.addEventListener('click', (e) => {
-  if (e.target instanceof Element && e.target.closest('button')) openAdd('past');
+// ---------- 記録のメニュー（歯車） ----------
+function setMenu(open) {
+  el.recordMenu.hidden = !open;
+  el.recordMenuBtn.setAttribute('aria-expanded', String(open));
+  if (open) el.recordMenu.querySelector('[role="menuitem"]:not([hidden])')?.focus();
+}
+el.recordMenuBtn.addEventListener('click', () => setMenu(el.recordMenu.hidden));
+document.addEventListener('click', (e) => {
+  if (!el.recordMenu.hidden && e.target instanceof Node && !el.recordMenu.parentElement.contains(e.target)) setMenu(false);
 });
+el.recordMenu.addEventListener('keydown', (e) => {
+  const items = [...el.recordMenu.querySelectorAll('[role="menuitem"]:not([hidden])')];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') { setMenu(false); el.recordMenuBtn.focus(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+});
+el.addStudy.addEventListener('click', () => { setMenu(false); openAdd('day'); });
+el.pastLine.addEventListener('click', () => { setMenu(false); openAdd('past'); });
+el.openSync.addEventListener('click', () => { setMenu(false); openSettings('syncEnabled'); });
 el.addCancel.addEventListener('click', () => el.addDialog.close());
 el.addForm.addEventListener('change', (e) => {
   if (e.target instanceof HTMLInputElement && e.target.name === 'kind') renderAddKind();
@@ -648,16 +671,15 @@ el.addForm.addEventListener('submit', (e) => {
 el.calGrid.addEventListener('click', (e) => {
   const cell = e.target instanceof Element ? e.target.closest('.cal-cell') : null;
   if (!cell) return;
-  selectedDay = cell.dataset.day;
+  // 同じ日をもう一度押すと選択を外して、月の合計に戻す
+  selectedDay = cell.dataset.day === selectedDay ? null : cell.dataset.day;
   renderStats();
 });
 function moveMonth(delta) {
   const d = new Date(viewYear, viewMonth + delta, 1);
   viewYear = d.getFullYear();
   viewMonth = d.getMonth();
-  // 今月に戻ったら今日を選び、ほかの月では選択を外す
-  const now = new Date();
-  selectedDay = viewYear === now.getFullYear() && viewMonth === now.getMonth() ? dayKey(now) : null;
+  selectedDay = null;
   renderStats();
 }
 el.prevMonth.addEventListener('click', () => moveMonth(-1));

@@ -5,7 +5,7 @@
 //     manual-… その日の勉強時間として手で足したもの（count=0）
 //     past-…   日付の分からない「これまでの分」。累計にだけ入れ、日ごとの集計には入れない
 
-import { dayKey } from './timer.js?v=202612051704';
+import { dayKey } from './timer.js?v=202612051713';
 
 export function newId() {
   const bytes = new Uint8Array(12);

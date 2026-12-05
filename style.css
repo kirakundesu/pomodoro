@@ -268,10 +268,10 @@ h1, h2, h3, p { margin: 0; }
 }
 .cal-cell .c { font-size: .75rem; font-weight: 700; min-height: 1.2em; }
 .cal-cell:hover { box-shadow: 0 0 0 1px var(--text-3) inset; }
-.cal-cell[data-level="1"], .legend [data-level="1"] { background: color-mix(in srgb, var(--heat) 22%, var(--surface-2)); }
-.cal-cell[data-level="2"], .legend [data-level="2"] { background: color-mix(in srgb, var(--heat) 42%, var(--surface-2)); }
-.cal-cell[data-level="3"], .legend [data-level="3"] { background: color-mix(in srgb, var(--heat) 68%, var(--surface-2)); }
-.cal-cell[data-level="4"], .legend [data-level="4"] { background: var(--heat); }
+.cal-cell[data-level="1"] { background: color-mix(in srgb, var(--heat) 22%, var(--surface-2)); }
+.cal-cell[data-level="2"] { background: color-mix(in srgb, var(--heat) 42%, var(--surface-2)); }
+.cal-cell[data-level="3"] { background: color-mix(in srgb, var(--heat) 68%, var(--surface-2)); }
+.cal-cell[data-level="4"] { background: var(--heat); }
 .cal-cell[data-level="1"], .cal-cell[data-level="2"] { color: var(--text); }
 .cal-cell[data-level="3"], .cal-cell[data-level="4"] { color: var(--on-accent); }
 /* 今日は数字に下線、選択中は枠で示す（役割を分ける） */
@@ -280,26 +280,50 @@ h1, h2, h3, p { margin: 0; }
 .cal-cell.future { background: transparent; color: var(--text-3); }
 @media (prefers-color-scheme: light) {
   /* 明るい背景では中間色に白文字が読みにくいので、3 段目までは濃い文字にする */
-  .cal-cell[data-level="1"], .legend [data-level="1"] { background: color-mix(in srgb, var(--heat) 14%, var(--surface-2)); }
-  .cal-cell[data-level="2"], .legend [data-level="2"] { background: color-mix(in srgb, var(--heat) 28%, var(--surface-2)); }
-  .cal-cell[data-level="3"], .legend [data-level="3"] { background: color-mix(in srgb, var(--heat) 45%, var(--surface-2)); }
+  .cal-cell[data-level="1"] { background: color-mix(in srgb, var(--heat) 14%, var(--surface-2)); }
+  .cal-cell[data-level="2"] { background: color-mix(in srgb, var(--heat) 28%, var(--surface-2)); }
+  .cal-cell[data-level="3"] { background: color-mix(in srgb, var(--heat) 45%, var(--surface-2)); }
   .cal-cell[data-level="3"] { color: var(--text); }
 }
 .cal-blank { aspect-ratio: 1; }
-.cal-foot { margin-top: 14px; display: grid; gap: 2px; }
-.cal-detail { font-size: .95rem; font-weight: 600; }
-.cal-month { font-size: .82rem; color: var(--text-2); }
-.legend {
-  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
-  margin-top: 12px; font-size: .72rem; color: var(--text-3);
-}
-.legend span { width: 12px; height: 12px; border-radius: 3px; background: var(--surface-2); }
+.cal-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.cal-sum { font-size: .82rem; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cal-sum strong { color: var(--text); font-weight: 600; }
+#dayManual { margin-top: 12px; }
 
 /* ---------- 手入力 ---------- */
-.card-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
-.card-actions .btn.small { display: inline-flex; align-items: center; gap: 6px; }
-.past-line { font-size: .8rem; color: var(--text-2); }
-.past-line button { border: 0; background: none; padding: 2px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
+.card-head { align-items: center; }
+.icon-btn.small { width: 36px; height: 36px; margin: -8px -6px -8px 0; }
+.icon-btn.alert { position: relative; }
+.icon-btn.alert::after {
+  content: ""; position: absolute; top: 6px; right: 6px;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--danger);
+}
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute; right: -6px; top: calc(100% + 10px); z-index: 20;
+  min-width: 230px; padding: 6px;
+  background: var(--surface-3); border-radius: 12px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / .35);
+  display: grid; gap: 2px;
+}
+.menu[hidden] { display: none; }
+.menu [role="menuitem"] {
+  border: 0; background: none; text-align: left; color: var(--text);
+  padding: 10px 12px; border-radius: 8px; font-size: .9rem; min-height: 40px;
+}
+.menu [role="menuitem"][hidden] { display: none; }
+.menu #pastLine { display: flex; justify-content: space-between; gap: 16px; }
+.menu-val { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.menu-note { border-top: 1px solid color-mix(in srgb, var(--text-3) 35%, transparent); margin-top: 4px; }
+.icon-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible { background: var(--surface-2); outline: none; }
+.menu-note { padding: 8px 12px 6px; font-size: .75rem; color: var(--text-2); }
+.menu-note.err { color: var(--danger); }
+/* ライトでは手前の面ほど白くする（surface-3 だとカードより暗く沈んで見える） */
+@media (prefers-color-scheme: light) {
+  .menu { background: var(--surface-1); border: 1px solid var(--line); box-shadow: 0 12px 32px rgb(0 0 0 / .12); }
+}
 .manual-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .manual-list:empty { display: none; }
 .manual-list li {
