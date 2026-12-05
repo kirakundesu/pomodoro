@@ -10,7 +10,7 @@ const version = process.argv[2] || new Date().toISOString().replace(/\D/g, '').s
 if (!/^[0-9a-z]+$/.test(version)) throw new Error('バージョンは英小文字と数字だけにしてください');
 
 const files = ['index.html', 'src/app.js', 'src/records.js'];
-const re = /((?:href|src)="(?:style\.css|src\/app\.js)|from '\.\/(?:timer|records|sync)\.js)(?:\?v=[0-9a-z]+)?/g;
+const re = /((?:href|src)="(?:style\.css|src\/app\.js)|from '\.\/(?:timer|records|sync|exam)\.js)(?:\?v=[0-9a-z]+)?/g;
 for (const f of files) {
   const path = root + f;
   const before = readFileSync(path, 'utf8');

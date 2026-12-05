@@ -7,81 +7,110 @@
   <meta name="referrer" content="no-referrer">
   <title>25:00 作業 | ポモドーロ</title>
   <meta name="description" content="自分用のポモドーロタイマー">
-  <meta name="theme-color" content="#1b1d24">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#131419" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='55' r='40' fill='%23e5604f'/%3E%3Cpath d='M50 15c-6 0-12 4-14 8 6-1 10 0 14 4 4-4 8-5 14-4-2-4-8-8-14-8z' fill='%234caf7d'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=202612051636">
+  <link rel="stylesheet" href="style.css?v=202612051654">
 </head>
 <body data-mode="work">
   <main class="app">
     <header class="top">
-      <h1 class="brand">ポモドーロ</h1>
+      <h1 class="brand">
+        <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="13.5" r="8.5" fill="currentColor"/><path class="leaf" d="M12 5c-1.6 0-3 .9-3.6 2 1.4-.2 2.6.1 3.6 1 1-.9 2.2-1.2 3.6-1-.6-1.1-2-2-3.6-2z"/></svg>
+        ポモドーロ
+      </h1>
+      <button type="button" class="exam" id="exam" title="試験日を変える">
+        <span id="examLead">試験日を設定する</span><strong id="examNum"></strong><span id="examUnit"></span>
+      </button>
       <button class="icon-btn" id="openSettings" type="button" aria-label="設定を開く" title="設定">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>
       </button>
     </header>
 
-    <nav class="modes" role="tablist" aria-label="モード">
-      <button type="button" role="tab" data-mode="work" id="tab-work">作業</button>
-      <button type="button" role="tab" data-mode="short" id="tab-short">休憩</button>
-      <button type="button" role="tab" data-mode="long" id="tab-long">長い休憩</button>
-    </nav>
+    <section class="focus" aria-label="タイマー">
+      <nav class="modes" role="tablist" aria-label="モード">
+        <button type="button" role="tab" data-mode="work" id="tab-work">作業</button>
+        <button type="button" role="tab" data-mode="short" id="tab-short">休憩</button>
+        <button type="button" role="tab" data-mode="long" id="tab-long">長い休憩</button>
+      </nav>
 
-    <section class="timer" aria-live="off">
-      <svg class="ring" viewBox="0 0 220 220" aria-hidden="true">
-        <circle class="ring-track" cx="110" cy="110" r="100"/>
-        <circle class="ring-bar" id="ringBar" cx="110" cy="110" r="100"/>
-      </svg>
-      <div class="readout">
-        <div class="time" id="time" role="timer" aria-label="残り時間">25:00</div>
-        <div class="label" id="modeLabel">作業</div>
-        <div class="cycle" id="cycle" aria-label="長い休憩までの進み具合"></div>
+      <div class="timer">
+        <svg class="ring" viewBox="0 0 220 220" aria-hidden="true">
+          <circle class="ring-track" cx="110" cy="110" r="102"/>
+          <circle class="ring-bar" id="ringBar" cx="110" cy="110" r="102"/>
+        </svg>
+        <div class="readout">
+          <div class="state" id="modeLabel">準備OK</div>
+          <div class="time" id="time" role="timer" aria-label="残り時間">25:00</div>
+          <div class="next" id="nextLabel"></div>
+        </div>
+      </div>
+
+      <div class="cycle-wrap">
+        <div class="cycle" id="cycle" aria-hidden="true"></div>
+        <p class="cycle-text" id="cycleText"></p>
+      </div>
+
+      <div class="controls">
+        <button type="button" class="ctrl sub" id="resetBtn" title="やり直す（R）">
+          <span class="disc"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></span>
+          <span class="cap">やり直す</span>
+        </button>
+        <button type="button" class="ctrl main" id="startBtn">
+          <svg class="i-play" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.9l10.2-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" hidden><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
+          <span id="startText">スタート</span>
+        </button>
+        <button type="button" class="ctrl sub" id="skipBtn" title="次へ進む（S）">
+          <span class="disc"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 6.8v10.4a1 1 0 0 0 1.6.8l7-5.2a1 1 0 0 0 0-1.6l-7-5.2a1 1 0 0 0-1.6.8zM16 6h2v12h-2z"/></svg></span>
+          <span class="cap">次へ</span>
+        </button>
       </div>
     </section>
 
-    <div class="controls">
-      <button type="button" class="ctrl sub" id="resetBtn" aria-label="やり直す" title="やり直す (R)">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
-      </button>
-      <button type="button" class="ctrl main" id="startBtn">スタート</button>
-      <button type="button" class="ctrl sub" id="skipBtn" aria-label="次へ進む" title="次へ進む (S)">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 6l8.5 6L6 18V6zm10 0h2v12h-2z"/></svg>
-      </button>
-    </div>
-    <p class="hint">Space：スタート／一時停止　R：やり直す　S：次へ</p>
+    <div class="side">
+      <section class="card" aria-labelledby="statsTitle">
+        <div class="card-head">
+          <h2 id="statsTitle">勉強の記録</h2>
+          <p class="sync-status" id="syncStatus"></p>
+        </div>
+        <div class="tiles">
+          <div class="tile">
+            <div class="k">今日</div>
+            <div class="v" id="todayTime">0分</div>
+            <div class="s" id="todayCount">0ポモドーロ</div>
+          </div>
+          <div class="tile">
+            <div class="k">直近7日</div>
+            <div class="v" id="weekTime">0分</div>
+            <div class="s" id="weekCount">0ポモドーロ</div>
+          </div>
+          <div class="tile">
+            <div class="k">累計</div>
+            <div class="v" id="totalTime">0分</div>
+            <div class="s" id="totalCount">0ポモドーロ</div>
+          </div>
+        </div>
+      </section>
 
-    <section class="stats" aria-labelledby="statsTitle">
-      <h2 id="statsTitle" class="sr-only">勉強の記録</h2>
-      <div class="tiles">
-        <div class="tile">
-          <div class="k">今日</div>
-          <div class="v" id="todayTime">0分</div>
-          <div class="s" id="todayCount">0ポモドーロ</div>
-        </div>
-        <div class="tile">
-          <div class="k">直近7日</div>
-          <div class="v" id="weekTime">0分</div>
-          <div class="s" id="weekCount">0ポモドーロ</div>
-        </div>
-        <div class="tile total">
-          <div class="k">累計</div>
-          <div class="v" id="totalTime">0分</div>
-          <div class="s" id="totalCount">0ポモドーロ</div>
-        </div>
-      </div>
-
-      <div class="cal">
+      <section class="card cal" aria-labelledby="monthTitle">
         <div class="cal-head">
-          <button type="button" class="icon-btn" id="prevMonth" aria-label="前の月">‹</button>
-          <h3 id="monthTitle"></h3>
-          <button type="button" class="icon-btn" id="nextMonth" aria-label="次の月">›</button>
+          <h2 id="monthTitle"></h2>
+          <div class="cal-nav">
+            <button type="button" class="icon-btn" id="prevMonth" aria-label="前の月"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 6 8.5 12l6 6"/></svg></button>
+            <button type="button" class="icon-btn" id="nextMonth" aria-label="次の月"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m9.5 6 6 6-6 6"/></svg></button>
+          </div>
         </div>
         <div class="cal-week" aria-hidden="true"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
         <div class="cal-grid" id="calGrid" role="grid" aria-labelledby="monthTitle"></div>
-        <p class="cal-detail" id="dayDetail" aria-live="polite"></p>
-        <p class="cal-month" id="monthTotal"></p>
-      </div>
-      <p class="sync-status" id="syncStatus"></p>
-    </section>
+        <div class="cal-foot">
+          <p class="cal-detail" id="dayDetail" aria-live="polite"></p>
+          <p class="cal-month" id="monthTotal"></p>
+        </div>
+        <div class="legend" aria-hidden="true">少<span data-level="0"></span><span data-level="1"></span><span data-level="2"></span><span data-level="3"></span><span data-level="4"></span>多</div>
+      </section>
+    </div>
   </main>
 
   <dialog id="settings" aria-labelledby="settingsTitle">
@@ -95,6 +124,12 @@
           <label>長い休憩<input type="number" name="long" min="1" max="120" required></label>
         </div>
         <label class="row">長い休憩までの作業回数<input type="number" name="longEvery" min="1" max="12" required></label>
+      </fieldset>
+      <fieldset>
+        <legend>試験</legend>
+        <label class="stack">試験の名前<input type="text" name="examName" maxlength="30" autocomplete="off"></label>
+        <label class="stack">試験日<input type="date" name="examDate"></label>
+        <p class="note always">空にするとカウントダウンを出しません。</p>
       </fieldset>
       <fieldset>
         <legend>自動で始める</legend>
@@ -133,6 +168,7 @@
         <legend>記録</legend>
         <button type="button" class="link danger" id="clearHistory">作業記録をすべて消す</button>
       </fieldset>
+      <p class="note always keys">キーボード：<kbd>Space</kbd> スタート／一時停止　<kbd>R</kbd> やり直す　<kbd>S</kbd> 次へ</p>
       <div class="actions">
         <button type="button" class="btn ghost" value="cancel" id="cancelSettings">キャンセル</button>
         <button type="submit" class="btn primary" value="save">保存</button>
@@ -140,6 +176,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/app.js?v=202612051636"></script>
+  <script type="module" src="src/app.js?v=202612051654"></script>
 </body>
 </html>

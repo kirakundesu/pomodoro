@@ -12,7 +12,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoStartWork: false,
   sound: true,
   notify: true,
+  examName: '基本情報技術者試験',
+  examDate: '', // 'YYYY-MM-DD'。空なら出さない
 });
+
+function cleanDate(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+  const [y, m, d] = v.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  // 2月30日のような日付ははじく
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d ? v : '';
+}
 
 const MINUTE = 60 * 1000;
 
@@ -33,6 +43,8 @@ export function normalizeSettings(input = {}) {
     autoStartWork: Boolean(s.autoStartWork),
     sound: Boolean(s.sound),
     notify: Boolean(s.notify),
+    examName: (typeof s.examName === 'string' ? s.examName.trim() : '').slice(0, 30) || DEFAULT_SETTINGS.examName,
+    examDate: cleanDate(s.examDate),
   };
 }
 
@@ -92,13 +104,13 @@ export function advance(state, settings, now, { completed = true } = {}) {
     finishedWork = completed;
     const count = state.completedInCycle + (completed ? 1 : 0);
     const brk = completed ? nextBreak(count, settings) : 'short';
-    next = {
-      ...switchMode(state, brk, settings),
-      completedInCycle: brk === 'long' ? 0 : count,
-    };
+    // 長い休憩のあいだは回数を残しておき（画面の点がすべて埋まる）、長い休憩を終えたら 0 に戻す
+    next = { ...switchMode(state, brk, settings), completedInCycle: count };
     if (completed && settings.autoStartBreaks) next = start(next, now);
   } else {
     next = switchMode(state, 'work', settings);
+    // タブから手で長い休憩にした場合も、長い休憩を終えたら1周やり直す
+    if (state.mode === 'long') next.completedInCycle = 0;
     if (completed && settings.autoStartWork) next = start(next, now);
   }
   return { state: next, finishedWork, finishedMode: state.mode };

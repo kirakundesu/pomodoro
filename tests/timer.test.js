@@ -32,17 +32,88 @@ test('二重に start / pause しても状態が変わらない', () => {
   assert.equal(pause(p, 20), p);
 });
 
-test('作業を終えると短い休憩、4回目で長い休憩になりカウントが戻る', () => {
+test('作業を終えると短い休憩、4回目で長い休憩になり、長い休憩のあとカウントが戻る', () => {
   let st = createState(S);
   const seen = [];
   for (let i = 0; i < 8; i++) {
     const r = advance(st, S, 0);
-    seen.push(r.state.mode);
+    seen.push(`${r.state.mode}:${r.state.completedInCycle}`);
     st = r.state;
   }
-  // work→short, short→work, work→short, …, 4回目の work→long
-  assert.deepEqual(seen, ['short', 'work', 'short', 'work', 'short', 'work', 'long', 'work']);
+  // 長い休憩中は 4（点がすべて埋まる）、長い休憩のあとで 0
+  assert.deepEqual(seen, ['short:1', 'work:1', 'short:2', 'work:2', 'short:3', 'work:3', 'long:4', 'work:0']);
+});
+
+test('自動開始オンなら、時間切れだけで 4回目の後に長い休憩が始まり、終わると作業に戻る（2周）', () => {
+  const on = normalizeSettings({ autoStartBreaks: true, autoStartWork: true });
+  let st = start(createState(on), 0);
+  let now = 0;
+  const log = [];
+  let works = 0;
+  for (let i = 0; i < 16; i++) {
+    now = st.endAt + 300; // 少し遅れて終了を検知する（裏タブなど）
+    const r = tick(st, on, now);
+    assert.ok(r, `${i}回目で次へ進まなかった`);
+    if (r.finishedWork) works++;
+    st = r.state;
+    assert.equal(st.running, true, `${st.mode} が自動で始まっていない`);
+    // 次の時間は検知した時刻から満タンで始まる
+    assert.equal(st.endAt - now, on[st.mode] * MIN);
+    log.push(st.mode);
+  }
+  assert.deepEqual(log, [
+    'short', 'work', 'short', 'work', 'short', 'work', 'long', 'work',
+    'short', 'work', 'short', 'work', 'short', 'work', 'long', 'work',
+  ]);
+  assert.equal(works, 8);
+});
+
+test('自動開始オフなら、長い休憩には移るが止まったまま。作業への戻りも止まったまま', () => {
+  let st = createState(S);
+  for (let i = 0; i < 6; i++) st = advance(st, S, 0).state;
+  const r = tick(start(st, 0), S, 25 * MIN);
+  assert.equal(r.state.mode, 'long');
+  assert.equal(r.state.running, false);
+  assert.equal(r.state.remainingMs, 15 * MIN);
+  const back = tick(start(r.state, 0), S, 15 * MIN);
+  assert.equal(back.state.mode, 'work');
+  assert.equal(back.state.running, false);
+  assert.equal(back.state.completedInCycle, 0);
+});
+
+test('休憩だけ自動・作業は手動の組み合わせも、長い休憩まで正しく進む', () => {
+  const half = normalizeSettings({ autoStartBreaks: true, autoStartWork: false });
+  let st = createState(half);
+  let now = 0;
+  for (let i = 0; i < 4; i++) {
+    st = start(st, now); // 作業は手で始める
+    now = st.endAt;
+    st = tick(st, half, now).state; // → 休憩（自動で開始）
+    assert.equal(st.running, true);
+    assert.equal(st.mode, i === 3 ? 'long' : 'short');
+    now = st.endAt;
+    st = tick(st, half, now).state; // → 作業（止まったまま）
+    assert.equal(st.mode, 'work');
+    assert.equal(st.running, false);
+  }
   assert.equal(st.completedInCycle, 0);
+});
+
+test('タブで手動で長い休憩にしても、終われば1周やり直しになる', () => {
+  let st = createState(S);
+  st = advance(st, S, 0).state; // 作業1回 → 短い休憩
+  st = switchMode(st, 'long', S);
+  const r = advance(st, S, 0);
+  assert.equal(r.state.mode, 'work');
+  assert.equal(r.state.completedInCycle, 0);
+});
+
+test('長い休憩までの回数を途中で減らしても、次の作業後に長い休憩になる', () => {
+  let st = createState(S);
+  for (let i = 0; i < 6; i++) st = advance(st, S, 0).state; // 作業3回済み・作業中
+  assert.equal(st.mode, 'work');
+  const two = normalizeSettings({ longEvery: 2 });
+  assert.equal(advance(st, two, 0).state.mode, 'long');
 });
 
 test('作業をスキップしても記録されず、回数も増えない', () => {

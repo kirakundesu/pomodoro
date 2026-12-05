@@ -1,14 +1,15 @@
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, durationMs, remaining,
-  start, pause, reset, switchMode, advance, tick, formatTime, dayKey,
-} from './timer.js?v=202612051636';
+  start, pause, reset, switchMode, advance, tick, formatTime, dayKey, nextBreak,
+} from './timer.js?v=202612051654';
+import { examMessage } from './exam.js?v=202612051654';
 import {
   makeRecord, migrateHistory, mergeRecords, isValidRecord, byDay, totals, lastNDays,
   formatDuration, monthGrid, level,
-} from './records.js?v=202612051636';
+} from './records.js?v=202612051654';
 import {
   generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote,
-} from './sync.js?v=202612051636';
+} from './sync.js?v=202612051654';
 
 const KEYS = {
   settings: 'pomodoro.settings',
@@ -19,7 +20,7 @@ const KEYS = {
 };
 const LABELS = { work: '作業', short: '休憩', long: '長い休憩' };
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
-const CIRC = 2 * Math.PI * 100;
+const CIRC = 2 * Math.PI * 102; // index.html のリングの半径に合わせる
 
 // ---------- 保存と読み込み ----------
 function load(key, fallback) {
@@ -96,8 +97,11 @@ function setRecords(next) {
 // ---------- 要素 ----------
 const $ = (id) => document.getElementById(id);
 const el = {
-  time: $('time'), modeLabel: $('modeLabel'), cycle: $('cycle'), ringBar: $('ringBar'),
-  startBtn: $('startBtn'), resetBtn: $('resetBtn'), skipBtn: $('skipBtn'),
+  time: $('time'), modeLabel: $('modeLabel'), nextLabel: $('nextLabel'),
+  cycle: $('cycle'), cycleText: $('cycleText'), ringBar: $('ringBar'),
+  startBtn: $('startBtn'), startText: $('startText'), resetBtn: $('resetBtn'), skipBtn: $('skipBtn'),
+  iPlay: document.querySelector('#startBtn .i-play'), iPause: document.querySelector('#startBtn .i-pause'),
+  exam: $('exam'), examLead: $('examLead'), examNum: $('examNum'), examUnit: $('examUnit'),
   tabs: [...document.querySelectorAll('.modes button')],
   todayTime: $('todayTime'), todayCount: $('todayCount'),
   weekTime: $('weekTime'), weekCount: $('weekCount'),
@@ -336,13 +340,18 @@ function fillForm() {
   const f = el.form.elements;
   for (const k of ['work', 'short', 'long', 'longEvery']) f[k].value = settings[k];
   for (const k of ['autoStartBreaks', 'autoStartWork', 'sound', 'notify']) f[k].checked = settings[k];
+  f.examName.value = settings.examName;
+  f.examDate.value = settings.examDate;
   updateNotifyNote();
   renderSyncForm();
 }
-el.openSettings.addEventListener('click', () => {
+function openSettings(focusName) {
   fillForm();
   el.dialog.showModal();
-});
+  if (focusName) el.form.elements[focusName]?.focus();
+}
+el.openSettings.addEventListener('click', () => openSettings());
+el.exam.addEventListener('click', () => openSettings('examDate'));
 el.cancelSettings.addEventListener('click', () => el.dialog.close());
 el.form.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -352,9 +361,11 @@ el.form.addEventListener('submit', (e) => {
     work: f.work.value, short: f.short.value, long: f.long.value, longEvery: f.longEvery.value,
     autoStartBreaks: f.autoStartBreaks.checked, autoStartWork: f.autoStartWork.checked,
     sound: f.sound.checked, notify: f.notify.checked,
+    examName: f.examName.value, examDate: f.examDate.value,
   });
   save(KEYS.settings, settings);
   el.dialog.close();
+  renderExam();
   if (settings.notify) askNotifyPermission();
   // 動いていなければ新しい時間で今のモードを満タンにする。動いている回はそのまま続ける。
   if (!state.running) setState(reset(state, settings));
@@ -385,10 +396,18 @@ function render() {
   const total = durationMs(state.mode, settings);
   const text = formatTime(left);
 
+  const paused = !state.running && left < total;
   document.body.dataset.mode = state.mode;
   el.time.textContent = text;
-  el.modeLabel.textContent = state.running ? LABELS[state.mode] : `${LABELS[state.mode]}（停止中）`;
-  el.startBtn.textContent = state.running ? '一時停止' : (left < total ? '再開' : 'スタート');
+  el.modeLabel.textContent = state.running
+    ? { work: '集中しています', short: '休憩中', long: '長い休憩中' }[state.mode]
+    : (paused ? '一時停止中' : '準備OK');
+  const next = state.mode === 'work' ? nextBreak(state.completedInCycle + 1, settings) : 'work';
+  el.nextLabel.textContent = `次は ${LABELS[next]} ${settings[next]}分`;
+  el.startText.textContent = state.running ? '一時停止' : (paused ? '再開' : 'スタート');
+  // SVG 要素には hidden プロパティがないので、属性で切り替える
+  el.iPlay.toggleAttribute('hidden', state.running);
+  el.iPause.toggleAttribute('hidden', !state.running);
   el.tabs.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === state.mode)));
   const ratio = total > 0 ? Math.min(1, Math.max(0, left / total)) : 0;
   el.ringBar.style.strokeDashoffset = String(CIRC * (1 - ratio));
@@ -398,11 +417,29 @@ function render() {
     el.cycle.replaceChildren(...Array.from({ length: settings.longEvery }, () => document.createElement('span')));
   }
   [...el.cycle.children].forEach((s, i) => s.classList.toggle('done', i < state.completedInCycle));
-  el.cycle.title = `長い休憩まで あと${Math.max(0, settings.longEvery - state.completedInCycle)}回`;
+  el.cycleText.textContent = state.mode === 'long'
+    ? `${settings.longEvery}回おつかれさまでした`
+    : `長い休憩まで あと ${Math.max(1, settings.longEvery - state.completedInCycle)} 回`;
 }
 
 const pomo = (n) => `${n}ポモドーロ`;
 const fmtDay = (d) => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[d.getDay()]}）`;
+
+function renderExam() {
+  const msg = examMessage(settings.examName, settings.examDate, new Date());
+  el.exam.classList.toggle('unset', !msg);
+  if (!msg) {
+    el.examLead.textContent = '試験日を設定する';
+    el.examNum.textContent = '';
+    el.examUnit.textContent = '';
+    el.exam.title = '試験日までのカウントダウンを出す';
+    return;
+  }
+  el.examLead.textContent = msg.lead;
+  el.examNum.textContent = msg.num;
+  el.examUnit.textContent = msg.unit;
+  el.exam.title = `試験日：${settings.examDate}（押すと変更）`;
+}
 
 let statsDay = '';
 const today0 = new Date();
@@ -427,6 +464,7 @@ function renderStats() {
 
   renderCalendar(daily, today);
   renderSyncStatus();
+  renderExam();
 }
 
 function renderCalendar(daily, today) {
@@ -520,7 +558,7 @@ function loop() {
 // 別タブで同じページを開いているときに状態を合わせる
 window.addEventListener('storage', (e) => {
   if (e.key === KEYS.state) state = restoreState(load(KEYS.state, null));
-  if (e.key === KEYS.settings) settings = normalizeSettings(load(KEYS.settings, DEFAULT_SETTINGS));
+  if (e.key === KEYS.settings) { settings = normalizeSettings(load(KEYS.settings, DEFAULT_SETTINGS)); renderExam(); }
   if (e.key === KEYS.records) { records = loadRecords(); renderStats(); }
   if (e.key === KEYS.sync) { syncConf = loadSync(); renderSyncForm(); }
   render();
