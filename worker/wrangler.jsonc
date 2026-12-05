@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pomodoro-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pomodoro",
+      "database_id": "a31a78b7-9476-401a-b169-c2c397af8000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // 1 つの IP から 1 分に 60 回まで（Workers Rate Limiting。無料プランで使える）
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "observability": { "enabled": true }
+}

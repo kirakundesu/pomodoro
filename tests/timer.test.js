@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, start, pause, reset, switchMode,
-  remaining, advance, tick, formatTime, dayKey, addRecord, recentDays,
+  remaining, advance, tick, formatTime, dayKey,
 } from '../src/timer.js';
 
 const S = normalizeSettings();
@@ -105,19 +105,7 @@ test('formatTime は切り上げで mm:ss', () => {
   assert.equal(formatTime(120 * MIN), '120:00');
 });
 
-test('作業記録は日ごとに回数と分を足す', () => {
-  const d = new Date(2026, 11, 6, 23, 59);
-  assert.equal(dayKey(d), '2026-12-06');
-  let h = addRecord({}, d, 25);
-  h = addRecord(h, d, 25);
-  assert.deepEqual(h['2026-12-06'], { count: 2, minutes: 50 });
-});
-
-test('recentDays は月をまたいでも直近7日を古い順に返す', () => {
-  const h = { '2026-11-30': { count: 3, minutes: 75 } };
-  const days = recentDays(h, new Date(2026, 11, 3), 7);
-  assert.equal(days.length, 7);
-  assert.equal(days[0].key, '2026-11-27');
-  assert.equal(days[6].key, '2026-12-03');
-  assert.equal(days.find((x) => x.key === '2026-11-30').count, 3);
+test('dayKey はローカル日付', () => {
+  assert.equal(dayKey(new Date(2026, 11, 6, 23, 59)), '2026-12-06');
+  assert.equal(dayKey(new Date(2026, 0, 1, 0, 0)), '2026-01-01');
 });

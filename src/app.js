@@ -1,9 +1,22 @@
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, durationMs, remaining,
-  start, pause, reset, switchMode, advance, tick, formatTime, dayKey, addRecord, recentDays,
+  start, pause, reset, switchMode, advance, tick, formatTime, dayKey,
 } from './timer.js';
+import {
+  makeRecord, migrateHistory, mergeRecords, isValidRecord, byDay, totals, lastNDays,
+  formatDuration, monthGrid, level,
+} from './records.js';
+import {
+  generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote,
+} from './sync.js';
 
-const KEYS = { settings: 'pomodoro.settings', state: 'pomodoro.state', history: 'pomodoro.history' };
+const KEYS = {
+  settings: 'pomodoro.settings',
+  state: 'pomodoro.state',
+  history: 'pomodoro.history', // 旧形式（読み込んで移したら消す）
+  records: 'pomodoro.records',
+  sync: 'pomodoro.sync',
+};
 const LABELS = { work: '作業', short: '休憩', long: '長い休憩' };
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 const CIRC = 2 * Math.PI * 100;
@@ -22,19 +35,50 @@ function save(key, value) {
 }
 
 let settings = normalizeSettings(load(KEYS.settings, DEFAULT_SETTINGS));
-let history = load(KEYS.history, {});
 let state = restoreState(load(KEYS.state, null));
+let records = loadRecords();
+let syncConf = loadSync();
 
 function restoreState(saved) {
   const base = createState(settings);
   if (!saved || !['work', 'short', 'long'].includes(saved.mode)) return base;
+  const running = Boolean(saved.running) && Number.isFinite(saved.endAt);
   return {
     mode: saved.mode,
-    running: Boolean(saved.running) && Number.isFinite(saved.endAt),
-    endAt: Number.isFinite(saved.endAt) ? saved.endAt : null,
-    remainingMs: Number.isFinite(saved.remainingMs) ? saved.remainingMs : durationMs(saved.mode, settings),
-    completedInCycle: Number.isInteger(saved.completedInCycle) ? saved.completedInCycle : 0,
+    running,
+    endAt: running ? saved.endAt : null,
+    remainingMs: Number.isFinite(saved.remainingMs) && saved.remainingMs >= 0
+      ? saved.remainingMs : durationMs(saved.mode, settings),
+    completedInCycle: Number.isInteger(saved.completedInCycle) && saved.completedInCycle >= 0
+      ? saved.completedInCycle : 0,
   };
+}
+
+/** 記録は { ...record, synced?: true } の配列で持つ。旧形式があれば移す。 */
+function loadRecords() {
+  const raw = load(KEYS.records, null);
+  let list = Array.isArray(raw) ? raw.filter(isValidRecord) : [];
+  const legacy = load(KEYS.history, null);
+  if (legacy) {
+    list = mergeRecords(list, migrateHistory(legacy));
+    save(KEYS.records, list);
+    try { localStorage.removeItem(KEYS.history); } catch { /* 無視 */ }
+  }
+  return list;
+}
+
+function loadSync() {
+  const raw = load(KEYS.sync, null) ?? {};
+  const code = normalizeCode(raw.code);
+  const conf = {
+    enabled: raw.enabled !== false,
+    code: isValidCode(code) ? code : generateCode(),
+    lastSyncAt: Number.isFinite(raw.lastSyncAt) ? raw.lastSyncAt : null,
+    // サーバー時刻で、どこまで受け取ったか（差分だけ取るため）
+    since: Number.isInteger(raw.since) && raw.since > 0 && raw.code === code ? raw.since : 0,
+  };
+  save(KEYS.sync, conf);
+  return conf;
 }
 
 function setState(next) {
@@ -43,16 +87,28 @@ function setState(next) {
   render();
 }
 
+function setRecords(next) {
+  records = next;
+  save(KEYS.records, records);
+  renderStats();
+}
+
 // ---------- 要素 ----------
 const $ = (id) => document.getElementById(id);
 const el = {
   time: $('time'), modeLabel: $('modeLabel'), cycle: $('cycle'), ringBar: $('ringBar'),
   startBtn: $('startBtn'), resetBtn: $('resetBtn'), skipBtn: $('skipBtn'),
   tabs: [...document.querySelectorAll('.modes button')],
-  todayCount: $('todayCount'), todayMinutes: $('todayMinutes'), week: $('week'),
+  todayTime: $('todayTime'), todayCount: $('todayCount'),
+  weekTime: $('weekTime'), weekCount: $('weekCount'),
+  totalTime: $('totalTime'), totalCount: $('totalCount'),
+  prevMonth: $('prevMonth'), nextMonth: $('nextMonth'), monthTitle: $('monthTitle'),
+  calGrid: $('calGrid'), dayDetail: $('dayDetail'), monthTotal: $('monthTotal'), syncStatus: $('syncStatus'),
   dialog: $('settings'), form: $('settingsForm'), openSettings: $('openSettings'),
   cancelSettings: $('cancelSettings'), testSound: $('testSound'), clearHistory: $('clearHistory'),
   notifyNote: $('notifyNote'),
+  syncEnabled: $('syncEnabled'), syncCode: $('syncCode'), copyCode: $('copyCode'),
+  joinCode: $('joinCode'), joinBtn: $('joinBtn'), syncNow: $('syncNow'), syncNote: $('syncNote'),
 };
 el.ringBar.style.strokeDasharray = String(CIRC);
 
@@ -111,12 +167,123 @@ function updateNotifyNote() {
   el.notifyNote.textContent = msg;
 }
 
+// ---------- 同期 ----------
+let syncing = null; // 実行中の同期（Promise）
+let syncAgain = false;
+let syncError = '';
+
+function saveSync() { save(KEYS.sync, syncConf); }
+
+async function runSync() {
+  if (!syncConf.enabled) return;
+  if (syncing) { syncAgain = true; return; }
+  const code = syncConf.code;
+  syncing = (async () => {
+    renderSyncStatus('同期中…');
+    try {
+      const unsynced = records.filter((r) => !r.synced);
+      let res = await pushAndPull(code, unsynced, syncConf.since);
+      if (code !== syncConf.code) return; // 途中でコードが変わったら結果は捨てる
+      const sent = new Set(unsynced.map((r) => r.id));
+      const mark = (list) => list.filter(isValidRecord).map((r) => ({ ...r, synced: true }));
+      // 送った分は届いたので送信済みにする
+      let next = records.map((r) => (sent.has(r.id) ? { ...r, synced: true } : r));
+      next = mergeRecords(mark(res.records), next);
+      // 数が合わなければ（別の端末で全消去した、など）全件を取り直してそろえる
+      const syncedCount = next.filter((r) => r.synced).length;
+      if (!res.full && res.total !== null && syncedCount !== res.total) {
+        res = await pushAndPull(code, [], 0);
+        if (code !== syncConf.code) return;
+        const pendingNow = records.filter((r) => !r.synced && !sent.has(r.id));
+        next = mergeRecords(mark(res.records), pendingNow);
+      } else if (res.full) {
+        // 全件が返ってきたときは、サーバーにない送信済みの記録を消す
+        const ids = new Set(res.records.map((r) => r.id));
+        next = next.filter((r) => !r.synced || ids.has(r.id));
+      }
+      // 同期中に増えた記録（まだ送っていない）も残す
+      next = mergeRecords(next, records.filter((r) => !r.synced && !sent.has(r.id)));
+      setRecords(next);
+      syncConf.lastSyncAt = Date.now();
+      if (res.serverTime) syncConf.since = res.serverTime;
+      saveSync();
+      syncError = '';
+    } catch (err) {
+      syncError = err.message || '同期できませんでした';
+    }
+  })();
+  await syncing;
+  syncing = null;
+  renderSyncStatus();
+  if (syncAgain) { syncAgain = false; runSync(); }
+}
+
+function fmtDateTime(ms) {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderSyncStatus(busyText) {
+  let text;
+  let err = false;
+  if (!syncConf.enabled) text = '同期オフ（この端末だけに保存）';
+  else if (busyText) text = busyText;
+  else if (syncError) { text = `同期できませんでした：${syncError}（あとで自動でやり直します）`; err = true; }
+  else if (syncConf.lastSyncAt) text = `同期済み ${fmtDateTime(syncConf.lastSyncAt)}`;
+  else text = 'まだ同期していません';
+  const unsent = records.filter((r) => !r.synced).length;
+  if (syncConf.enabled && unsent > 0 && !busyText) text += `・未送信 ${unsent} 件`;
+  el.syncStatus.textContent = text;
+  el.syncStatus.classList.toggle('err', err);
+  el.syncNote.textContent = text;
+}
+
+function renderSyncForm() {
+  el.syncEnabled.checked = syncConf.enabled;
+  el.syncCode.value = formatCode(syncConf.code);
+  el.syncNow.disabled = !syncConf.enabled;
+  renderSyncStatus();
+}
+
+el.syncEnabled.addEventListener('change', () => {
+  syncConf.enabled = el.syncEnabled.checked;
+  saveSync();
+  renderSyncForm();
+  if (syncConf.enabled) runSync();
+});
+el.copyCode.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(formatCode(syncConf.code));
+    el.copyCode.textContent = 'コピーしました';
+  } catch {
+    el.syncCode.select();
+    el.copyCode.textContent = '選択しました';
+  }
+  setTimeout(() => { el.copyCode.textContent = 'コピー'; }, 1500);
+});
+el.joinBtn.addEventListener('click', () => {
+  const code = normalizeCode(el.joinCode.value);
+  if (!isValidCode(code)) {
+    alert('同期コードの形式が正しくありません。もう一方の端末の設定画面に出ているコードを、そのまま貼り付けてください。');
+    return;
+  }
+  if (code === syncConf.code) { el.joinCode.value = ''; return; }
+  if (!confirm('この端末の同期コードを切り替えます。この端末の記録は、切り替え先にまとめて送られます。よろしいですか？')) return;
+  syncConf = { enabled: true, code, lastSyncAt: null, since: 0 };
+  saveSync();
+  // 新しいコードには何も送っていないので、手元の記録はすべて送り直す
+  setRecords(records.map(({ synced, ...r }) => r));
+  el.joinCode.value = '';
+  renderSyncForm();
+  runSync();
+});
+el.syncNow.addEventListener('click', () => runSync());
+
 // ---------- 操作 ----------
 function onFinished(result) {
   if (result.finishedWork) {
-    history = addRecord(history, new Date(), settings.work);
-    save(KEYS.history, history);
-    renderStats();
+    setRecords(mergeRecords(records, [makeRecord(new Date(), settings.work)]));
+    runSync();
   }
   if (settings.sound) chime(result.finishedMode);
   notify(result.finishedMode, result.state.mode);
@@ -148,6 +315,10 @@ el.tabs.forEach((b) => b.addEventListener('click', () => selectMode(b.dataset.mo
 
 document.addEventListener('keydown', (e) => {
   if (el.dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, button, [role="grid"]')) {
+    // ボタンやカレンダーにフォーカスがあるときの Space / Enter はそちらの操作に任せる
+    if (e.code === 'Space' || e.key === 'Enter') return;
+  }
   if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -166,6 +337,7 @@ function fillForm() {
   for (const k of ['work', 'short', 'long', 'longEvery']) f[k].value = settings[k];
   for (const k of ['autoStartBreaks', 'autoStartWork', 'sound', 'notify']) f[k].checked = settings[k];
   updateNotifyNote();
+  renderSyncForm();
 }
 el.openSettings.addEventListener('click', () => {
   fillForm();
@@ -176,12 +348,11 @@ el.form.addEventListener('submit', (e) => {
   e.preventDefault();
   if (!el.form.reportValidity()) return;
   const f = el.form.elements;
-  const next = normalizeSettings({
+  settings = normalizeSettings({
     work: f.work.value, short: f.short.value, long: f.long.value, longEvery: f.longEvery.value,
     autoStartBreaks: f.autoStartBreaks.checked, autoStartWork: f.autoStartWork.checked,
     sound: f.sound.checked, notify: f.notify.checked,
   });
-  settings = next;
   save(KEYS.settings, settings);
   el.dialog.close();
   if (settings.notify) askNotifyPermission();
@@ -190,11 +361,21 @@ el.form.addEventListener('submit', (e) => {
   else render();
 });
 el.testSound.addEventListener('click', () => { unlockAudio(); chime('work'); });
-el.clearHistory.addEventListener('click', () => {
-  if (!confirm('作業記録をすべて消します。元に戻せません。よろしいですか？')) return;
-  history = {};
-  save(KEYS.history, history);
-  renderStats();
+el.clearHistory.addEventListener('click', async () => {
+  const where = syncConf.enabled ? 'この端末とサーバー（同じ同期コードのすべての端末）' : 'この端末';
+  if (!confirm(`${where}の作業記録をすべて消します。元に戻せません。よろしいですか？`)) return;
+  if (syncConf.enabled) {
+    try {
+      await clearRemote(syncConf.code);
+      syncConf.since = 0;
+      saveSync();
+    } catch (err) {
+      alert(`サーバーの記録を消せませんでした（${err.message}）。通信できる状態でもう一度試してください。`);
+      return;
+    }
+  }
+  setRecords([]);
+  renderSyncStatus();
 });
 
 // ---------- 描画 ----------
@@ -213,35 +394,109 @@ function render() {
   el.ringBar.style.strokeDashoffset = String(CIRC * (1 - ratio));
   document.title = `${text} ${LABELS[state.mode]} | ポモドーロ`;
 
-  const dots = [];
-  for (let i = 0; i < settings.longEvery; i++) {
-    dots.push(`<span class="${i < state.completedInCycle ? 'done' : ''}"></span>`);
+  if (el.cycle.childElementCount !== settings.longEvery) {
+    el.cycle.replaceChildren(...Array.from({ length: settings.longEvery }, () => document.createElement('span')));
   }
-  const html = dots.join('');
-  if (el.cycle.innerHTML !== html) el.cycle.innerHTML = html;
+  [...el.cycle.children].forEach((s, i) => s.classList.toggle('done', i < state.completedInCycle));
   el.cycle.title = `長い休憩まで あと${Math.max(0, settings.longEvery - state.completedInCycle)}回`;
 }
 
+const pomo = (n) => `${n}ポモドーロ`;
+const fmtDay = (d) => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[d.getDay()]}）`;
+
 let statsDay = '';
+const today0 = new Date();
+let viewYear = today0.getFullYear();
+let viewMonth = today0.getMonth();
+let selectedDay = dayKey(today0);
+
 function renderStats() {
   const today = new Date();
   statsDay = dayKey(today);
-  const rec = history[statsDay] ?? { count: 0, minutes: 0 };
-  el.todayCount.textContent = rec.count;
-  el.todayMinutes.textContent = rec.minutes;
+  const daily = byDay(records);
 
-  const days = recentDays(history, today, 7);
-  const max = Math.max(4, ...days.map((d) => d.count));
-  el.week.innerHTML = days.map((d, i) => {
-    const pct = Math.round((d.count / max) * 100);
-    const cls = ['day', d.count ? 'has' : '', i === days.length - 1 ? 'today-col' : ''].join(' ');
-    const label = `${d.date.getMonth() + 1}/${d.date.getDate()}（${WEEKDAYS[d.date.getDay()]}）${d.count}回 ${d.minutes}分`;
-    return `<div class="${cls}" title="${label}" aria-label="${label}">`
-      + `<span class="n">${d.count || ''}</span>`
-      + `<span class="bar" style="height:${pct}%"></span>`
-      + `<span class="d">${WEEKDAYS[d.date.getDay()]}</span></div>`;
-  }).join('');
+  const t = daily[statsDay] ?? { count: 0, minutes: 0 };
+  el.todayTime.textContent = formatDuration(t.minutes);
+  el.todayCount.textContent = pomo(t.count);
+  const w = lastNDays(daily, today, 7);
+  el.weekTime.textContent = formatDuration(w.minutes);
+  el.weekCount.textContent = pomo(w.count);
+  const all = totals(records);
+  el.totalTime.textContent = formatDuration(all.minutes);
+  el.totalCount.textContent = `${pomo(all.count)}\n${all.days}日勉強`;
+
+  renderCalendar(daily, today);
+  renderSyncStatus();
 }
+
+function renderCalendar(daily, today) {
+  el.monthTitle.textContent = `${viewYear}年${viewMonth + 1}月`;
+  const isCurrentMonth = viewYear === today.getFullYear() && viewMonth === today.getMonth();
+  el.nextMonth.disabled = isCurrentMonth;
+
+  const todayKey = dayKey(today);
+  let mCount = 0;
+  let mMinutes = 0;
+  let mDays = 0;
+  const cells = monthGrid(viewYear, viewMonth).map((d) => {
+    if (!d) {
+      const blank = document.createElement('div');
+      blank.className = 'cal-blank';
+      return blank;
+    }
+    const key = dayKey(d);
+    const v = daily[key] ?? { count: 0, minutes: 0 };
+    if (v.count > 0 || v.minutes > 0) { mCount += v.count; mMinutes += v.minutes; mDays++; }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cal-cell';
+    if (key === todayKey) b.classList.add('today');
+    if (key > todayKey) b.classList.add('future');
+    b.dataset.level = String(level(v.count));
+    b.dataset.day = key;
+    b.setAttribute('role', 'gridcell');
+    b.setAttribute('aria-selected', String(key === selectedDay));
+    b.setAttribute('aria-label', `${fmtDay(d)} ${pomo(v.count)} ${formatDuration(v.minutes)}`);
+    const num = document.createElement('span');
+    num.textContent = String(d.getDate());
+    const cnt = document.createElement('span');
+    cnt.className = 'c';
+    cnt.textContent = v.count > 0 ? String(v.count) : '';
+    b.append(num, cnt);
+    return b;
+  });
+  el.calGrid.replaceChildren(...cells);
+
+  el.monthTotal.textContent = `${viewMonth + 1}月の合計：${formatDuration(mMinutes)}（${pomo(mCount)}・${mDays}日）`;
+
+  if (!selectedDay) {
+    el.dayDetail.textContent = '日付を押すと、その日の勉強時間が出ます';
+    return;
+  }
+  const [y, m, dd] = selectedDay.split('-').map(Number);
+  const sel = daily[selectedDay];
+  el.dayDetail.textContent = sel && (sel.count > 0 || sel.minutes > 0)
+    ? `${fmtDay(new Date(y, m - 1, dd))}　${formatDuration(sel.minutes)}・${pomo(sel.count)}`
+    : `${fmtDay(new Date(y, m - 1, dd))}　記録なし`;
+}
+
+el.calGrid.addEventListener('click', (e) => {
+  const cell = e.target instanceof Element ? e.target.closest('.cal-cell') : null;
+  if (!cell) return;
+  selectedDay = cell.dataset.day;
+  renderStats();
+});
+function moveMonth(delta) {
+  const d = new Date(viewYear, viewMonth + delta, 1);
+  viewYear = d.getFullYear();
+  viewMonth = d.getMonth();
+  // 今月に戻ったら今日を選び、ほかの月では選択を外す
+  const now = new Date();
+  selectedDay = viewYear === now.getFullYear() && viewMonth === now.getMonth() ? dayKey(now) : null;
+  renderStats();
+}
+el.prevMonth.addEventListener('click', () => moveMonth(-1));
+el.nextMonth.addEventListener('click', () => moveMonth(1));
 
 // ---------- ループ ----------
 function loop() {
@@ -266,11 +521,20 @@ function loop() {
 window.addEventListener('storage', (e) => {
   if (e.key === KEYS.state) state = restoreState(load(KEYS.state, null));
   if (e.key === KEYS.settings) settings = normalizeSettings(load(KEYS.settings, DEFAULT_SETTINGS));
-  if (e.key === KEYS.history) { history = load(KEYS.history, {}); renderStats(); }
+  if (e.key === KEYS.records) { records = loadRecords(); renderStats(); }
+  if (e.key === KEYS.sync) { syncConf = loadSync(); renderSyncForm(); }
   render();
 });
 
 renderStats();
 loop();
 setInterval(loop, 250);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  loop();
+  runSync();
+});
+window.addEventListener('online', () => runSync());
+// 未送信があれば 5 分おきにやり直す
+setInterval(() => { if (records.some((r) => !r.synced)) runSync(); }, 5 * 60 * 1000);
+runSync();

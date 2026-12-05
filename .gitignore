@@ -1,2 +1,6 @@
 node_modules/
 .claude/settings.local.json
+worker/node_modules/
+worker/.wrangler/
+.wrangler/
+.dev.vars*

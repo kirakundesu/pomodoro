@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://pomodoro-sync.kira-buzz.workers.dev http://localhost:8787; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <title>25:00 作業 | ポモドーロ</title>
   <meta name="description" content="自分用のポモドーロタイマー">
   <meta name="theme-color" content="#1b1d24">
@@ -48,12 +50,37 @@
     <p class="hint">Space：スタート／一時停止　R：やり直す　S：次へ</p>
 
     <section class="stats" aria-labelledby="statsTitle">
-      <h2 id="statsTitle">今日の作業</h2>
-      <div class="today">
-        <div><span class="num" id="todayCount">0</span><span class="unit">回</span></div>
-        <div><span class="num" id="todayMinutes">0</span><span class="unit">分</span></div>
+      <h2 id="statsTitle" class="sr-only">勉強の記録</h2>
+      <div class="tiles">
+        <div class="tile">
+          <div class="k">今日</div>
+          <div class="v" id="todayTime">0分</div>
+          <div class="s" id="todayCount">0ポモドーロ</div>
+        </div>
+        <div class="tile">
+          <div class="k">直近7日</div>
+          <div class="v" id="weekTime">0分</div>
+          <div class="s" id="weekCount">0ポモドーロ</div>
+        </div>
+        <div class="tile total">
+          <div class="k">累計</div>
+          <div class="v" id="totalTime">0分</div>
+          <div class="s" id="totalCount">0ポモドーロ</div>
+        </div>
       </div>
-      <div class="week" id="week" aria-label="直近7日の作業回数"></div>
+
+      <div class="cal">
+        <div class="cal-head">
+          <button type="button" class="icon-btn" id="prevMonth" aria-label="前の月">‹</button>
+          <h3 id="monthTitle"></h3>
+          <button type="button" class="icon-btn" id="nextMonth" aria-label="次の月">›</button>
+        </div>
+        <div class="cal-week" aria-hidden="true"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
+        <div class="cal-grid" id="calGrid" role="grid" aria-labelledby="monthTitle"></div>
+        <p class="cal-detail" id="dayDetail" aria-live="polite"></p>
+        <p class="cal-month" id="monthTotal"></p>
+      </div>
+      <p class="sync-status" id="syncStatus"></p>
     </section>
   </main>
 
@@ -80,6 +107,27 @@
         <label class="check"><input type="checkbox" name="notify">デスクトップ通知を出す</label>
         <p class="note" id="notifyNote"></p>
         <button type="button" class="link" id="testSound">音を試す</button>
+      </fieldset>
+      <fieldset>
+        <legend>同期（PC とスマホで記録を共有）</legend>
+        <p class="note always">同じ同期コードを入れた端末どうしで記録がまとまり、サーバーにも保存されます。コードを知っている人は記録を見られるので、人に教えないでください。この欄の操作はすぐに反映されます。</p>
+        <label class="check"><input type="checkbox" id="syncEnabled">同期する</label>
+        <div class="code-row">
+          <input type="text" id="syncCode" readonly aria-label="この端末の同期コード" spellcheck="false">
+          <button type="button" class="btn small" id="copyCode">コピー</button>
+        </div>
+        <details class="join">
+          <summary>別の端末の同期コードを使う</summary>
+          <div class="code-row">
+            <input type="text" id="joinCode" placeholder="xxxx-xxxx-xxxx-xxxx-xxxx" aria-label="使う同期コード" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn small" id="joinBtn">切り替える</button>
+          </div>
+          <p class="note always">この端末の記録は、切り替え先のコードにまとめられます。</p>
+        </details>
+        <div class="code-row between">
+          <p class="note always" id="syncNote"></p>
+          <button type="button" class="btn small" id="syncNow">今すぐ同期</button>
+        </div>
       </fieldset>
       <fieldset>
         <legend>記録</legend>

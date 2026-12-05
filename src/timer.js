@@ -126,21 +126,3 @@ export function dayKey(date) {
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
-
-/** 作業記録に1回分を足した新しい記録を返す */
-export function addRecord(history, date, minutes) {
-  const key = dayKey(date);
-  const prev = history[key] ?? { count: 0, minutes: 0 };
-  return { ...history, [key]: { count: prev.count + 1, minutes: prev.minutes + minutes } };
-}
-
-/** 今日を最後とする直近 n 日分の記録（古い順） */
-export function recentDays(history, today, n = 7) {
-  const out = [];
-  for (let i = n - 1; i >= 0; i--) {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
-    const key = dayKey(d);
-    out.push({ key, date: d, ...(history[key] ?? { count: 0, minutes: 0 }) });
-  }
-  return out;
-}
