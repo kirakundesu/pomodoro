@@ -1,15 +1,16 @@
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, durationMs, remaining,
   start, pause, reset, switchMode, advance, tick, formatTime, dayKey, nextBreak,
-} from './timer.js?v=202612051654';
-import { examMessage } from './exam.js?v=202612051654';
+} from './timer.js?v=202612051704';
+import { examMessage } from './exam.js?v=202612051704';
 import {
   makeRecord, migrateHistory, mergeRecords, isValidRecord, byDay, totals, lastNDays,
-  formatDuration, monthGrid, level,
-} from './records.js?v=202612051654';
+  formatDuration, monthGrid, level, makeManualRecord, makePastRecord, isManual, isPast,
+  shortDuration, parseManualMinutes,
+} from './records.js?v=202612051704';
 import {
-  generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote,
-} from './sync.js?v=202612051654';
+  generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote, deleteRemote,
+} from './sync.js?v=202612051704';
 
 const KEYS = {
   settings: 'pomodoro.settings',
@@ -113,6 +114,9 @@ const el = {
   notifyNote: $('notifyNote'),
   syncEnabled: $('syncEnabled'), syncCode: $('syncCode'), copyCode: $('copyCode'),
   joinCode: $('joinCode'), joinBtn: $('joinBtn'), syncNow: $('syncNow'), syncNote: $('syncNote'),
+  addStudy: $('addStudy'), pastLine: $('pastLine'), dayManual: $('dayManual'),
+  addDialog: $('addDialog'), addForm: $('addForm'), addCancel: $('addCancel'), addError: $('addError'),
+  kindNote: $('kindNote'), dayField: $('dayField'), pastBox: $('pastBox'), pastList: $('pastList'),
 };
 el.ringBar.style.strokeDasharray = String(CIRC);
 
@@ -318,7 +322,7 @@ el.skipBtn.addEventListener('click', doSkip);
 el.tabs.forEach((b) => b.addEventListener('click', () => selectMode(b.dataset.mode)));
 
 document.addEventListener('keydown', (e) => {
-  if (el.dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (el.dialog.open || el.addDialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, button, [role="grid"]')) {
     // ボタンやカレンダーにフォーカスがあるときの Space / Enter はそちらの操作に任せる
     if (e.code === 'Space' || e.key === 'Enter') return;
@@ -462,6 +466,15 @@ function renderStats() {
   el.totalTime.textContent = formatDuration(all.minutes);
   el.totalCount.textContent = `${pomo(all.count)}\n${all.days}日勉強`;
 
+  const pastMin = records.filter(isPast).reduce((s, r) => s + r.minutes, 0);
+  el.pastLine.hidden = pastMin === 0;
+  if (pastMin > 0) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = '見る・消す';
+    el.pastLine.replaceChildren(`累計に「これまでの分」${formatDuration(pastMin)}を含みます　`, b);
+  }
+
   renderCalendar(daily, today);
   renderSyncStatus();
   renderExam();
@@ -490,7 +503,7 @@ function renderCalendar(daily, today) {
     b.className = 'cal-cell';
     if (key === todayKey) b.classList.add('today');
     if (key > todayKey) b.classList.add('future');
-    b.dataset.level = String(level(v.count));
+    b.dataset.level = String(level(v.minutes));
     b.dataset.day = key;
     b.setAttribute('role', 'gridcell');
     b.setAttribute('aria-selected', String(key === selectedDay));
@@ -499,7 +512,7 @@ function renderCalendar(daily, today) {
     num.textContent = String(d.getDate());
     const cnt = document.createElement('span');
     cnt.className = 'c';
-    cnt.textContent = v.count > 0 ? String(v.count) : '';
+    cnt.textContent = shortDuration(v.minutes);
     b.append(num, cnt);
     return b;
   });
@@ -509,6 +522,7 @@ function renderCalendar(daily, today) {
 
   if (!selectedDay) {
     el.dayDetail.textContent = '日付を押すと、その日の勉強時間が出ます';
+    el.dayManual.replaceChildren();
     return;
   }
   const [y, m, dd] = selectedDay.split('-').map(Number);
@@ -516,7 +530,120 @@ function renderCalendar(daily, today) {
   el.dayDetail.textContent = sel && (sel.count > 0 || sel.minutes > 0)
     ? `${fmtDay(new Date(y, m - 1, dd))}　${formatDuration(sel.minutes)}・${pomo(sel.count)}`
     : `${fmtDay(new Date(y, m - 1, dd))}　記録なし`;
+  el.dayManual.replaceChildren(...records
+    .filter((r) => isManual(r) && !isPast(r) && r.day === selectedDay)
+    .map((r) => manualItem(r, '手入力')));
 }
+
+/** 手入力の記録 1 件ぶんの行（削除ボタンつき） */
+function manualItem(r, tag) {
+  const li = document.createElement('li');
+  const label = document.createElement('span');
+  const t = document.createElement('span');
+  t.className = 'tag';
+  t.textContent = tag;
+  label.append(t, formatDuration(r.minutes));
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'del';
+  del.textContent = '削除';
+  del.setAttribute('aria-label', `${tag} ${formatDuration(r.minutes)} を削除`);
+  del.addEventListener('click', () => removeManual(r.id));
+  li.append(label, del);
+  return li;
+}
+
+async function removeManual(id) {
+  const target = records.find((r) => r.id === id);
+  if (!target || !isManual(target)) return;
+  if (!confirm(`手入力した ${formatDuration(target.minutes)} を削除します。よろしいですか？`)) return;
+  // 送信中の記録を消すと、同期の返事で戻ってきてしまうので、同期が終わるのを待つ
+  if (syncing) await syncing;
+  const now = records.find((r) => r.id === id);
+  if (!now) return;
+  if (now.synced && syncConf.enabled) {
+    try {
+      await deleteRemote(syncConf.code, [id]);
+    } catch (err) {
+      alert(`サーバーの記録を消せませんでした（${err.message}）。通信できる状態でもう一度試してください。`);
+      return;
+    }
+  }
+  setRecords(records.filter((r) => r.id !== id));
+  if (el.addDialog.open) renderPastList();
+  if (now.synced && syncConf.enabled) runSync();
+}
+
+// ---------- 勉強時間をあとから追加 ----------
+const KIND_NOTES = {
+  day: 'その日の勉強時間に足します。カレンダーにも出ます（1日24時間まで）。',
+  past: 'このアプリを使う前に勉強した分を、日付なしで累計にだけ足します（1000時間まで）。',
+};
+function addKind() { return el.addForm.elements.kind.value; }
+function renderAddKind() {
+  const kind = addKind();
+  el.kindNote.textContent = KIND_NOTES[kind];
+  el.dayField.hidden = kind !== 'day';
+  el.addForm.elements.hours.max = kind === 'past' ? '1000' : '24';
+  el.addError.textContent = '';
+  renderPastList();
+}
+function renderPastList() {
+  const past = records.filter(isPast);
+  el.pastBox.hidden = addKind() !== 'past' || past.length === 0;
+  el.pastList.replaceChildren(...past.map((r) => manualItem(r, `${r.day.replaceAll('-', '/')} に追加`)));
+}
+function openAdd(kind = 'day') {
+  const f = el.addForm.elements;
+  el.addForm.reset();
+  f.kind.value = kind;
+  const today = dayKey(new Date());
+  f.day.max = today;
+  f.day.value = selectedDay && selectedDay <= today ? selectedDay : today;
+  renderAddKind();
+  el.addDialog.showModal();
+  f.hours.focus();
+}
+el.addStudy.addEventListener('click', () => openAdd('day'));
+el.pastLine.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('button')) openAdd('past');
+});
+el.addCancel.addEventListener('click', () => el.addDialog.close());
+el.addForm.addEventListener('change', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.name === 'kind') renderAddKind();
+});
+el.addForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = el.addForm.elements;
+  const kind = addKind();
+  try {
+    const minutes = parseManualMinutes(f.hours.value, f.mins.value, kind === 'past');
+    let rec;
+    if (kind === 'past') {
+      rec = makePastRecord(new Date(), minutes);
+    } else {
+      const day = f.day.value;
+      const today = dayKey(new Date());
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('日付を選んでください');
+      if (day > today) throw new Error('未来の日付には追加できません');
+      const already = byDay(records)[day]?.minutes ?? 0;
+      if (already + minutes > 1440) {
+        throw new Error(`その日の合計が 24 時間を超えます（今は ${formatDuration(already)}）`);
+      }
+      rec = makeManualRecord(day, minutes);
+      // 追加した日をカレンダーで見せる
+      const [y, m] = day.split('-').map(Number);
+      viewYear = y;
+      viewMonth = m - 1;
+      selectedDay = day;
+    }
+    setRecords(mergeRecords(records, [rec]));
+    el.addDialog.close();
+    runSync();
+  } catch (err) {
+    el.addError.textContent = err.message;
+  }
+});
 
 el.calGrid.addEventListener('click', (e) => {
   const cell = e.target instanceof Element ? e.target.closest('.cal-cell') : null;
@@ -559,7 +686,7 @@ function loop() {
 window.addEventListener('storage', (e) => {
   if (e.key === KEYS.state) state = restoreState(load(KEYS.state, null));
   if (e.key === KEYS.settings) { settings = normalizeSettings(load(KEYS.settings, DEFAULT_SETTINGS)); renderExam(); }
-  if (e.key === KEYS.records) { records = loadRecords(); renderStats(); }
+  if (e.key === KEYS.records) { records = loadRecords(); renderStats(); if (el.addDialog.open) renderPastList(); }
   if (e.key === KEYS.sync) { syncConf = loadSync(); renderSyncForm(); }
   render();
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseCode, parseRecord, parseSyncBody, corsHeaders, hashCode, BadRequest, MAX_RECORDS_PER_REQUEST,
+  parseCode, parseRecord, parseSyncBody, parseDeleteBody, corsHeaders, hashCode, BadRequest, MAX_RECORDS_PER_REQUEST,
 } from '../worker/src/validate.js';
 
 const NOW = Date.UTC(2026, 11, 6);
@@ -75,4 +75,21 @@ test('CORS は許可したオリジンにだけ返し、localhost は開発時�
   assert.equal(corsHeaders('http://localhost:5173', true)['Access-Control-Allow-Origin'], 'http://localhost:5173');
   assert.equal(corsHeaders('https://evil.example')['Access-Control-Allow-Origin'], undefined);
   assert.equal(corsHeaders(null)['Access-Control-Allow-Origin'], undefined);
+});
+
+test('これまでの分（past-）だけ 1000 時間まで受け付ける', () => {
+  assert.equal(parseRecord({ ...ok, id: 'past-abc', minutes: 60000, count: 0 }, NOW).minutes, 60000);
+  assert.throws(() => parseRecord({ ...ok, id: 'past-abc', minutes: 60001 }, NOW), BadRequest);
+  assert.throws(() => parseRecord({ ...ok, id: 'manual-abc', minutes: 1441 }, NOW), BadRequest);
+});
+
+test('delete の本文: 手入力の記録だけ、100 件まで、重複は 1 つに', () => {
+  const code = 'abcdefgh23456789jkmn';
+  assert.deepEqual(parseDeleteBody({ code, ids: ['manual-a', 'past-b', 'manual-a'] }), { code, ids: ['manual-a', 'past-b'] });
+  assert.throws(() => parseDeleteBody({ code, ids: ['abc123'] }), /手入力/); // ポモドーロの記録は消せない
+  assert.throws(() => parseDeleteBody({ code, ids: [] }), BadRequest);
+  assert.throws(() => parseDeleteBody({ code, ids: 'manual-a' }), BadRequest);
+  assert.throws(() => parseDeleteBody({ code, ids: ["manual-a' OR 1=1"] }), BadRequest);
+  assert.throws(() => parseDeleteBody({ code, ids: Array.from({ length: 101 }, (_, i) => `manual-${i}`) }), BadRequest);
+  assert.throws(() => parseDeleteBody({ code: 'aaaaaaaaaaaaaaaaaaaa', ids: ['manual-a'] }), BadRequest);
 });

@@ -91,3 +91,8 @@ export async function pushAndPull(code, unsynced, since = 0) {
 export async function clearRemote(code) {
   return post('/api/clear', { code });
 }
+
+/** 手入力した記録を消す（サーバー側でも manual- / past- 以外は消せない） */
+export async function deleteRemote(code, ids) {
+  return post('/api/delete', { code, ids });
+}

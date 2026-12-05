@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#131419" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='55' r='40' fill='%23e5604f'/%3E%3Cpath d='M50 15c-6 0-12 4-14 8 6-1 10 0 14 4 4-4 8-5 14-4-2-4-8-8-14-8z' fill='%234caf7d'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=202612051654">
+  <link rel="stylesheet" href="style.css?v=202612051704">
 </head>
 <body data-mode="work">
   <main class="app">
@@ -92,6 +92,13 @@
             <div class="s" id="totalCount">0ポモドーロ</div>
           </div>
         </div>
+        <div class="card-actions">
+          <button type="button" class="btn small" id="addStudy">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            勉強時間を追加
+          </button>
+          <p class="past-line" id="pastLine" hidden></p>
+        </div>
       </section>
 
       <section class="card cal" aria-labelledby="monthTitle">
@@ -107,6 +114,7 @@
         <div class="cal-foot">
           <p class="cal-detail" id="dayDetail" aria-live="polite"></p>
           <p class="cal-month" id="monthTotal"></p>
+          <ul class="manual-list" id="dayManual" aria-label="この日に手入力した勉強時間"></ul>
         </div>
         <div class="legend" aria-hidden="true">少<span data-level="0"></span><span data-level="1"></span><span data-level="2"></span><span data-level="3"></span><span data-level="4"></span>多</div>
       </section>
@@ -176,6 +184,37 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/app.js?v=202612051654"></script>
+  <dialog id="addDialog" aria-labelledby="addTitle">
+    <form id="addForm" novalidate>
+      <h2 id="addTitle">勉強時間を追加</h2>
+      <fieldset>
+        <legend class="sr-only">追加のしかた</legend>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="kind" value="day" checked><span>日付を指定</span></label>
+          <label><input type="radio" name="kind" value="past"><span>これまでの分をまとめて</span></label>
+        </div>
+        <p class="note always" id="kindNote"></p>
+      </fieldset>
+      <fieldset>
+        <legend class="sr-only">日付と時間</legend>
+        <label class="stack" id="dayField">日付<input type="date" name="day" min="2000-01-01"></label>
+        <div class="hm">
+          <label class="stack">時間<input type="number" name="hours" min="0" step="1" inputmode="numeric" placeholder="0"></label>
+          <label class="stack">分<input type="number" name="mins" min="0" max="59" step="1" inputmode="numeric" placeholder="0"></label>
+        </div>
+        <p class="form-error" id="addError" role="alert"></p>
+      </fieldset>
+      <fieldset id="pastBox" hidden>
+        <legend>まとめて追加した分</legend>
+        <ul class="manual-list" id="pastList"></ul>
+      </fieldset>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="addCancel">閉じる</button>
+        <button type="submit" class="btn primary">追加</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="src/app.js?v=202612051704"></script>
 </body>
 </html>

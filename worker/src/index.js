@@ -2,9 +2,10 @@
 //   POST /api/sync  { code, since?, records }
 //        → 送った記録を保存し、since 以降に届いた記録と、そのコードの記録の総数を返す
 //   POST /api/clear { code }  → そのコードの記録をすべて消す
+//   POST /api/delete { code, ids } → 手入力した記録を指定して消す
 // 同期コードは D1 にそのまま置かず、SHA-256 にして保存する。
 import {
-  BadRequest, parseCode, parseSyncBody, corsHeaders, hashCode, MAX_BODY_BYTES, MAX_RECORDS_PER_CODE,
+  BadRequest, parseCode, parseSyncBody, parseDeleteBody, corsHeaders, hashCode, MAX_BODY_BYTES, MAX_RECORDS_PER_CODE,
 } from './validate.js';
 
 class TooManyRequests extends Error {}
@@ -75,6 +76,16 @@ async function clear(request, env) {
   return { deleted: res.meta?.changes ?? 0 };
 }
 
+async function deleteRecords(request, env) {
+  const { code, ids } = parseDeleteBody(await readJson(request));
+  const h = await hashCode(code);
+  const stmt = env.DB.prepare('DELETE FROM sessions WHERE code_hash = ? AND id = ?');
+  const results = await env.DB.batch(ids.map((id) => stmt.bind(h, id)));
+  return { deleted: results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) };
+}
+
+const ROUTES = { '/api/sync': sync, '/api/clear': clear, '/api/delete': deleteRecords };
+
 export default {
   async fetch(request, env) {
     // Worker 自身が localhost で動いている（wrangler dev）ときだけ、開発用のオリジンも許す。
@@ -87,10 +98,9 @@ export default {
     const { pathname } = new URL(request.url);
     try {
       if (pathname === '/api/health') return json({ ok: true }, 200, cors);
-      if (request.method === 'POST' && (pathname === '/api/sync' || pathname === '/api/clear')) {
+      if (request.method === 'POST' && Object.hasOwn(ROUTES, pathname)) {
         await rateLimit(request, env);
-        const data = pathname === '/api/sync' ? await sync(request, env) : await clear(request, env);
-        return json(data, 200, cors);
+        return json(await ROUTES[pathname](request, env), 200, cors);
       }
       return json({ error: '見つかりません' }, 404, cors);
     } catch (err) {

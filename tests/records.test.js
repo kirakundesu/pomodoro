@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   makeRecord, migrateHistory, mergeRecords, byDay, totals, lastNDays, formatDuration, monthGrid, level,
+  makeManualRecord, makePastRecord, isManual, isPast, isValidRecord, shortDuration, parseManualMinutes,
 } from '../src/records.js';
 
 test('makeRecord は 1回分のレコードを作り、id は毎回ちがう', () => {
@@ -71,6 +72,44 @@ test('monthGrid は日曜始まりで週単位に埋める', () => {
   assert.equal(monthGrid(2026, 1).filter(Boolean).length, 28);
 });
 
-test('level はポモドーロ数で 0〜4', () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 7, 8, 20].map(level), [0, 1, 1, 2, 2, 3, 3, 4, 4]);
+test('level は勉強時間（分）で 0〜4', () => {
+  assert.deepEqual([0, 25, 60, 61, 120, 121, 200, 201, 600].map(level), [0, 1, 1, 2, 2, 3, 3, 4, 4]);
+});
+
+test('手入力の記録: 日付指定は日ごとに入り、これまでの分は累計にだけ入る', () => {
+  const manual = makeManualRecord('2026-11-20', 120);
+  const past = makePastRecord(new Date(2026, 11, 6, 9), 3000);
+  const pomo = { id: 'p1', day: '2026-11-20', endedAt: 1, minutes: 25, count: 1 };
+  assert.match(manual.id, /^manual-[0-9a-f]{24}$/);
+  assert.match(past.id, /^past-[0-9a-f]{24}$/);
+  assert.equal(manual.count, 0);
+  assert.ok(isManual(manual) && isManual(past) && !isManual(pomo));
+  assert.ok(isPast(past) && !isPast(manual));
+  assert.equal(new Date(manual.endedAt).getHours(), 12);
+  const recs = [manual, past, pomo];
+  assert.deepEqual(byDay(recs), { '2026-11-20': { count: 1, minutes: 145 } });
+  assert.deepEqual(totals(recs), { count: 1, minutes: 3145, days: 1 });
+  assert.ok(isValidRecord(manual) && isValidRecord(past));
+});
+
+test('これまでの分だけ 24 時間を超えてよい', () => {
+  assert.ok(isValidRecord({ id: 'past-abc', day: '2026-12-06', endedAt: 1, minutes: 60000, count: 0 }));
+  assert.ok(!isValidRecord({ id: 'past-abc', day: '2026-12-06', endedAt: 1, minutes: 60001, count: 0 }));
+  assert.ok(!isValidRecord({ id: 'manual-abc', day: '2026-12-06', endedAt: 1, minutes: 1441, count: 0 }));
+});
+
+test('shortDuration', () => {
+  assert.deepEqual([0, 45, 60, 100, 599, 600, 1440].map(shortDuration), ['', '45m', '1h', '1.7h', '10h', '10h', '24h']);
+});
+
+test('parseManualMinutes は入力を分にし、おかしな値は理由つきではじく', () => {
+  assert.equal(parseManualMinutes('1', '30', false), 90);
+  assert.equal(parseManualMinutes('', '45', false), 45);
+  assert.equal(parseManualMinutes('50', '', true), 3000);
+  assert.throws(() => parseManualMinutes('', '', false), /1分以上/);
+  assert.throws(() => parseManualMinutes('1.5', '0', false), /整数/);
+  assert.throws(() => parseManualMinutes('1', '60', false), /0〜59/);
+  assert.throws(() => parseManualMinutes('-1', '0', false), /整数/);
+  assert.throws(() => parseManualMinutes('25', '0', false), /24 時間/);
+  assert.throws(() => parseManualMinutes('1001', '0', true), /1000 時間/);
 });

@@ -44,7 +44,9 @@ export function parseRecord(r, now) {
   if (typeof day !== 'string' || !DAY_RE.test(day)) throw new BadRequest('記録の日付が正しくありません');
   // 端末の時計のずれを見込んで、未来は2日先まで許す
   if (!isInt(endedAt, 0, now + 2 * 86400000)) throw new BadRequest('記録の時刻が正しくありません');
-  if (!isInt(minutes, 0, 24 * 60)) throw new BadRequest('記録の分数が正しくありません');
+  // 「これまでの分」（id が past- で始まる）だけは 1000 時間まで。ほかは 1日分の 24 時間まで
+  const maxMinutes = id.startsWith('past-') ? 1000 * 60 : 24 * 60;
+  if (!isInt(minutes, 0, maxMinutes)) throw new BadRequest('記録の分数が正しくありません');
   if (!isInt(count, 0, 200)) throw new BadRequest('記録の回数が正しくありません');
   return { id, day, endedAt, minutes, count };
 }
@@ -59,6 +61,22 @@ export function parseSyncBody(body, now) {
   if (!Array.isArray(list)) throw new BadRequest('records は配列にしてください');
   if (list.length > MAX_RECORDS_PER_REQUEST) throw new BadRequest(`一度に送れる記録は ${MAX_RECORDS_PER_REQUEST} 件までです`);
   return { code, since, records: list.map((r) => parseRecord(r, now)) };
+}
+
+export const MAX_DELETE_IDS = 100;
+
+/** POST /api/delete の本文 { code, ids: [...] }。消せるのは手入力の記録だけ */
+export function parseDeleteBody(body) {
+  if (!body || typeof body !== 'object') throw new BadRequest('本文が JSON ではありません');
+  const code = parseCode(body.code);
+  if (!Array.isArray(body.ids) || body.ids.length === 0) throw new BadRequest('消す記録を指定してください');
+  if (body.ids.length > MAX_DELETE_IDS) throw new BadRequest(`一度に消せる記録は ${MAX_DELETE_IDS} 件までです`);
+  const ids = body.ids.map((id) => {
+    if (typeof id !== 'string' || !ID_RE.test(id)) throw new BadRequest('記録の id が正しくありません');
+    if (!id.startsWith('manual-') && !id.startsWith('past-')) throw new BadRequest('消せるのは手入力した記録だけです');
+    return id;
+  });
+  return { code, ids: [...new Set(ids)] };
 }
 
 export function corsHeaders(origin, allowDev = false) {
