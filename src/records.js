@@ -2,7 +2,7 @@
 // レコード: { id, day: 'YYYY-MM-DD', endedAt: ミリ秒, minutes, count }
 //   通常は count=1。旧形式（日ごとの合計）から移したものだけ count に複数回分が入る。
 
-import { dayKey } from './timer.js';
+import { dayKey } from './timer.js?v=202612051636';
 
 export function newId() {
   const bytes = new Uint8Array(12);

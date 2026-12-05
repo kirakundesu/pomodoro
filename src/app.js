@@ -1,14 +1,14 @@
 import {
   DEFAULT_SETTINGS, normalizeSettings, createState, durationMs, remaining,
   start, pause, reset, switchMode, advance, tick, formatTime, dayKey,
-} from './timer.js';
+} from './timer.js?v=202612051636';
 import {
   makeRecord, migrateHistory, mergeRecords, isValidRecord, byDay, totals, lastNDays,
   formatDuration, monthGrid, level,
-} from './records.js';
+} from './records.js?v=202612051636';
 import {
   generateCode, normalizeCode, isValidCode, formatCode, pushAndPull, clearRemote,
-} from './sync.js';
+} from './sync.js?v=202612051636';
 
 const KEYS = {
   settings: 'pomodoro.settings',

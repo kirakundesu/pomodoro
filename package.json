@@ -6,6 +6,7 @@
   "description": "自分用のポモドーロタイマー（ブラウザで動く静的サイト）",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "start": "node scripts/serve.js"
+    "start": "node scripts/serve.js",
+    "bump": "node scripts/bump-version.js"
   }
 }

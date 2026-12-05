@@ -42,7 +42,9 @@ npm run migrate:local
 npm run dev        # http://localhost:8787 （localhost で開いた画面は自動でこちらにつながる）
 ```
 
-本番への反映は `npm run migrate:remote` → `npm run deploy`（Cloudflare へのログインが必要）。
+画面を更新して公開するときは、先に `npm run bump` で読み込むファイルのバージョンを上げる（GitHub Pages のキャッシュで古い JS が混ざるのを防ぐ）。
+
+同期サーバーの本番への反映は `npm run migrate:remote` → `npm run deploy`（Cloudflare へのログインが必要）。
 
 - `src/timer.js` … 画面に依存しない状態遷移
 - `src/records.js` … 作業記録の集計（日ごと・累計・カレンダー）
